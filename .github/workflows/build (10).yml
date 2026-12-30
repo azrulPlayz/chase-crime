@@ -1,0 +1,52 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # perlu riwayat untuk tahu zip mana yang terbaru
+
+      # Nama zip bebas. Kalau ada zip, yang terakhir di-commit yang dipakai.
+      # Kalau tidak ada zip, pakai file yang sudah diekstrak di repo.
+      - name: Cari folder proyek
+        id: proj
+        run: |
+          ZIP=$(find . -iname '*.zip' -not -path './.git/*' | while IFS= read -r z; do
+                  printf '%s\t%s\n' "$(git log -1 --format=%ct -- "$z")" "$z"
+                done | sort -t$'\t' -k1,1n -k2,2V | tail -n1 | cut -f2-)
+          ROOT=.
+          if [ -n "$ZIP" ]; then
+            echo "::notice::Build dari $ZIP"
+            ROOT="$RUNNER_TEMP/proyek"
+            unzip -q "$ZIP" -d "$ROOT"
+          fi
+          DIR=$(find "$ROOT" -name settings.gradle -not -path '*/.git/*' -printf '%d\t%h\n' | sort -n | head -n1 | cut -f2-)
+          [ -n "$DIR" ] || { echo "::error::settings.gradle tidak ketemu"; exit 1; }
+          echo "dir=$(realpath "$DIR")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Pasang NDK dan CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "ndk;26.3.11579264" "cmake;3.22.1"
+
+      - name: Build
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rgl-apk
+          path: ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
