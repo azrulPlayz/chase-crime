@@ -1,0 +1,45 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Proyek boleh di root repo, di dalam folder, atau masih berupa .zip
+      - name: Cari folder proyek
+        id: proj
+        run: |
+          cari() { find . -name settings.gradle -not -path './.git/*' -printf '%h\n' | head -n1; }
+          DIR=$(cari)
+          if [ -z "$DIR" ]; then
+            for z in *.zip; do [ -f "$z" ] && unzip -oq "$z"; done
+            DIR=$(cari)
+          fi
+          [ -n "$DIR" ] || { echo "::error::settings.gradle tidak ketemu"; exit 1; }
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Pasang NDK dan CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "ndk;26.3.11579264" "cmake;3.22.1"
+
+      - name: Build
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rgl-apk
+          path: ${{ steps.proj.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
